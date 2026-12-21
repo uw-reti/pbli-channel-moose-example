@@ -1,7 +1,8 @@
-"""Write a Cardinal/MOOSE mesh input matching hardcoded_pipe_structure_mesh.i.
+"""Write a Cardinal mesh input from pipe geometry JSON (cm → m).
 
-Read pipe and channel bounds from the geometry JSON in centimeters and
-write a Cardinal input in meters.
+Structure and tritium grids are sized from cell targets so every length is an
+integer multiple of the cell size (channel faces then land on structure faces).
+1D coolant meshes use one cell across x/z and the shared axial count.
 """
 
 from __future__ import annotations
@@ -10,31 +11,57 @@ import argparse
 import sys
 from pathlib import Path
 
-# The geometry module lives one directory above this script.
 EXAMPLE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EXAMPLE_DIR))
 
 from model_geometry_object import Box, ModelGeometryObject
 
-# Grid counts in (nx, ny, nz) order.
-STRUCTURE_COUNTS = (28, 25, 20)  # steel envelope before channel cutouts
-LEFT_COARSE_COUNTS = (1, 25, 1)  # heating
-RIGHT_COARSE_COUNTS = (1, 25, 1)
-LEFT_FINE_COUNTS = (5, 25, 6)  # tritium
-RIGHT_FINE_COUNTS = (4, 25, 6)
+MESH_DIR = Path(__file__).resolve().parent
+DEFAULT_GEOMETRY = MESH_DIR / "pipe_geometry_info.json"
+DEFAULT_OUTPUT = MESH_DIR / "generated_pipe_structure_mesh.i"
+
+# Cell sizes in cm. Change these; counts follow from the geometry boxes.
+STRUCTURE_CM = 1.0  # steel x/z
+AXIAL_CM = 2.0  # shared y (structure, 1D, tritium)
+TRITIUM_CM = 2.0  # tritium x/z
+
+
+def n_cells(length_cm: float, cell_cm: float, label: str) -> int:
+    """Return length/cell when that ratio is an integer; else raise."""
+    if cell_cm <= 0:
+        raise ValueError(f"{label}: cell size must be positive")
+    count = length_cm / cell_cm
+    rounded = round(count)
+    if abs(count - rounded) > 1e-8 or rounded < 1:
+        raise ValueError(
+            f"{label}: length {length_cm:g} cm is not a positive integer "
+            f"multiple of cell size {cell_cm:g} cm"
+        )
+    return int(rounded)
+
+
+def counts(box: Box, dx: float, dy: float, dz: float, label: str) -> tuple[int, int, int]:
+    """Element counts for a box given cell sizes along x, y, z."""
+    lx, ly, lz = box.dimensions
+    return (
+        n_cells(lx, dx, f"{label} x"),
+        n_cells(ly, dy, f"{label} y"),
+        n_cells(lz, dz, f"{label} z"),
+    )
 
 
 def format_meters(cm: float) -> str:
-    """Convert centimeters to the meter format used by the mesh input."""
-    text = f"{cm / 100.0:.2f}"
+    meters = cm / 100.0
+    text = f"{meters:.2f}"
+    if float(text) != meters:
+        return str(meters)
     return "0.0" if text == "0.00" else text
 
 
-def generated_box(name: str, box: Box, counts: tuple[int, int, int], block_id: int) -> str:
-    """Write a uniform grid covering the given box."""
-    nx, ny, nz = counts
+def hit_box(name: str, box: Box, nxyz: tuple[int, int, int], block_id: int) -> str:
     xmin, ymin, zmin = (format_meters(v) for v in box.lower)
     xmax, ymax, zmax = (format_meters(v) for v in box.upper)
+    nx, ny, nz = nxyz
     return f"""  [{name}]
     type = GeneratedMeshGenerator
     dim = 3
@@ -51,90 +78,54 @@ def generated_box(name: str, box: Box, counts: tuple[int, int, int], block_id: i
   []"""
 
 
-def channel_cutout(name: str, parent: str, box: Box, block_id: int) -> str:
-    """Tag channel cells in an existing grid for later deletion."""
-    lower = " ".join(format_meters(v) for v in box.lower)
-    upper = " ".join(format_meters(v) for v in box.upper)
+def hit_cutout(name: str, parent: str, box: Box, block_id: int) -> str:
+    lo = " ".join(format_meters(v) for v in box.lower)
+    hi = " ".join(format_meters(v) for v in box.upper)
     return f"""  [{name}]
     type = SubdomainBoundingBoxGenerator
     input = {parent}
     block_id = {block_id}
-    bottom_left = '{lower}'
-    top_right = '{upper}'
+    bottom_left = '{lo}'
+    top_right = '{hi}'
   []"""
 
 
-def validate_channel_alignment(geometry: ModelGeometryObject) -> None:
-    """Require channel corners to lie on structure element faces."""
-    pipe = geometry.pipe
-    for name, channel in (
-        ("left", geometry.left_channel),
-        ("right", geometry.right_channel),
-    ):
-        for corner in (channel.lower, channel.upper):
-            for axis, value, origin, length, count in zip(
-                "xyz", corner, pipe.lower, pipe.dimensions, STRUCTURE_COUNTS
-            ):
-                # Structure element faces land at integer grid coordinates.
-                grid_coordinate = (value - origin) * count / length
-                if abs(grid_coordinate - round(grid_coordinate)) > 1e-8:
-                    raise ValueError(
-                        f"The {name} channel face at {axis} = {value:g} cm "
-                        f"does not align with the structure grid {STRUCTURE_COUNTS}."
-                    )
-
-
 def build_mesh_input(geometry: ModelGeometryObject) -> str:
-    """Build the structure, coolant, and combined tally mesh blocks."""
-    left = geometry.left_channel
-    right = geometry.right_channel
+    """Assemble structure + 1D coolant + tritium HIT mesh blocks."""
+    pipe, left, right = geometry.pipe, geometry.left_channel, geometry.right_channel
 
-    return f"""# Generated by generate_geometry_mesh.py (same layout as hardcoded_pipe_structure_mesh.i).
-# Mesh outputs:
-#   tally_domain_in.e      — structure + coarse + fine coolant (openmc.i)
-#   pipe_structure_mesh.e  — structure + coarse coolant only (--mesh-only)
-# Coarse/fine coolant blocks overlap; restrict every tally by block.
-# Coolant and structure do not share interface nodes.
+    # Structure grid from cell sizes → channel cutouts align when walls divide evenly.
+    n_struct = counts(pipe, STRUCTURE_CM, AXIAL_CM, STRUCTURE_CM, "structure")
+    ny = n_struct[1]
+    n_1d = (1, ny, 1)
+    n_left_t = counts(left, TRITIUM_CM, AXIAL_CM, TRITIUM_CM, "left tritium")
+    n_right_t = counts(right, TRITIUM_CM, AXIAL_CM, TRITIUM_CM, "right tritium")
 
-[Mesh]
-  allow_renumbering = false
-
-  # Full outer pipe box (1 cm x 2 cm x 1 cm structure cells).
-{generated_box("pipe", geometry.pipe, STRUCTURE_COUNTS, 2)}
-
-  # Tag left-channel cells in the pipe mesh.
-{channel_cutout("left_channel", "pipe", left, 3)}
-
-  # Tag right-channel cells (input is the mesh after left tagging).
-{channel_cutout("right_channel", "left_channel", right, 4)}
-
-  # Delete tagged channel cells so structure has voids for coolant meshes.
-  [structure]
+    # Block IDs before rename: 2 structure, 3/4 1D, 5/6 tritium.
+    parts = [
+        "# Start with the full pipe envelope.",
+        hit_box("pipe", pipe, n_struct, 2),
+        "# Tag channel cells, then delete them to leave structure voids.",
+        hit_cutout("tag_left", "pipe", left, 3),
+        hit_cutout("tag_right", "tag_left", right, 4),
+        """  [structure]
     type = BlockDeletionGenerator
-    input = right_channel
+    input = tag_right
     block = '3 4'
-  []
-
-  # Coarse left channel for heating ({LEFT_COARSE_COUNTS[0]} x {LEFT_COARSE_COUNTS[1]} x {LEFT_COARSE_COUNTS[2]}).
-{generated_box("left_coarse", left, LEFT_COARSE_COUNTS, 3)}
-
-  # Coarse right channel for heating ({RIGHT_COARSE_COUNTS[0]} x {RIGHT_COARSE_COUNTS[1]} x {RIGHT_COARSE_COUNTS[2]}).
-{generated_box("right_coarse", right, RIGHT_COARSE_COUNTS, 4)}
-
-  # Fine left channel for tritium ({LEFT_FINE_COUNTS[0]} x {LEFT_FINE_COUNTS[1]} x {LEFT_FINE_COUNTS[2]}).
-{generated_box("left_fine", left, LEFT_FINE_COUNTS, 5)}
-
-  # Fine right channel for tritium ({RIGHT_FINE_COUNTS[0]} x {RIGHT_FINE_COUNTS[1]} x {RIGHT_FINE_COUNTS[2]}).
-{generated_box("right_fine", right, RIGHT_FINE_COUNTS, 6)}
-
-  # Join structure + coarse + fine (still numeric block IDs).
+  []""",
+        f"# 1D coolant (one cell in x/z, {ny} axial) for the 1D solver / heating.",
+        hit_box("left_1d", left, n_1d, 3),
+        hit_box("right_1d", right, n_1d, 4),
+        f"# Tritium coolant ({n_left_t[0]}x{n_left_t[1]}x{n_left_t[2]} left, "
+        f"{n_right_t[0]}x{n_right_t[1]}x{n_right_t[2]} right).",
+        hit_box("left_tritium_mesh", left, n_left_t, 5),
+        hit_box("right_tritium_mesh", right, n_right_t, 6),
+        """  # Join; rename for openmc.i. 1D → left_channel/right_channel (THM/Cardinal).
   [assemble]
     type = MeshCollectionGenerator
-    inputs = 'structure left_coarse right_coarse left_fine right_fine'
+    inputs = 'structure left_1d right_1d left_tritium_mesh right_tritium_mesh'
   []
 
-  # Name blocks for openmc.i and write tally_domain_in.e.
-  # Coarse → left_channel/right_channel; fine → left_tritium/right_tritium.
   [tally_domain]
     type = RenameBlockGenerator
     input = assemble
@@ -143,40 +134,47 @@ def build_mesh_input(geometry: ModelGeometryObject) -> str:
     output = true
   []
 
-  # Drop fine coolant from the final mesh; names on the rest are kept.
+  # Drop tritium blocks for pipe_structure_mesh.e (--mesh-only).
   [heating_domain]
     type = BlockDeletionGenerator
     input = tally_domain
     block = 'left_tritium right_tritium'
-  []
+  []""",
+    ]
+
+    body = "\n\n".join(parts)
+    return f"""# Generated by generate_geometry_mesh.py.
+# Mesh outputs:
+#   tally_domain_in.e      — structure + 1D + tritium coolant (openmc.i)
+#   pipe_structure_mesh.e  — structure + 1D coolant only (--mesh-only)
+# 1D/tritium coolant overlap; restrict every tally by block.
+# Coolant and structure do not share interface nodes.
+# Counts from STRUCTURE_CM={STRUCTURE_CM:g}, AXIAL_CM={AXIAL_CM:g}, TRITIUM_CM={TRITIUM_CM:g}.
+
+[Mesh]
+  allow_renumbering = false
+
+{body}
 []
 """
 
 
+def write_mesh_input(geometry_file: Path, output_file: Path) -> Path:
+    geometry = ModelGeometryObject(geometry_file=geometry_file)
+    output_file.write_text(build_mesh_input(geometry), encoding="utf-8")
+    return output_file
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--geometry",
-        type=Path,
-        default=EXAMPLE_DIR / "pipe_geometry_info.json",
-        help="JSON geometry file (cm)",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=Path("generated_pipe_structure_mesh.i"),
-        help="Path for the generated HIT mesh input",
-    )
+    parser.add_argument("--geometry", type=Path, default=DEFAULT_GEOMETRY)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
-
-    geometry = ModelGeometryObject(geometry_file=args.geometry)
     try:
-        validate_channel_alignment(geometry)
+        path = write_mesh_input(args.geometry, args.output)
     except ValueError as exc:
         parser.error(str(exc))
-
-    args.output.write_text(build_mesh_input(geometry), encoding="utf-8")
-    print(f"Wrote {args.output}")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":
