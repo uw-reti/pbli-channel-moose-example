@@ -1,5 +1,9 @@
 # Cardinal pipe case
 
+Current inputs enable coupled neutron–photon transport. Saved benchmark and THM
+results documented below were produced with neutron-only transport and require
+new runs to reflect photon transport. Weight windows remain neutron windows.
+
 Run the steps below from `multiphysics_coupling_example/cardinal/`. Make
 `cardinal-opt` available on your PATH (or substitute its full path). Use a
 Python environment with the OpenMC package for the XML export, and set
@@ -19,8 +23,8 @@ mkdir -p run/meshes
 )
 ```
 
-The Python script reads `../pipe_geometry_info.json` and writes mesh bounds
-in meters. Cardinal builds the steel grid, removes the two channel volumes,
+The Python script reads `../mesh_generation/pipe_geometry_info.json` and
+writes mesh bounds in meters. Cardinal builds the steel grid, removes the two channel volumes,
 and inserts separate coolant grids for heating and tritium. It writes two
 Exodus files in `run/meshes/`:
 
@@ -91,3 +95,9 @@ its block names, element connectivity, and coordinates to place values
 on the plots, so no grid counts or element ordering are hardcoded. It
 uses Cardinal's already normalized fields and converts them from per m³
 to per cm³ for display.
+
+## Thermal hydraulics
+
+The coolant flow, steel heat transfer, MHD model, and their results live in
+[../thermal_hydraulics/](../thermal_hydraulics/README.md). That model reads
+the completed Cardinal heating output from this directory.
