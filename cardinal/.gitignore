@@ -1,4 +1,16 @@
-__pycache__/
-/archive/
-thm_model.i
+# Personal one-shot runner — keep local only.
 run_workflow.sh
+
+# Local scratch / caches
+__pycache__/
+.jitcache/
+**/.jitcache/
+*.log
+archive/
+
+# Regenerable heavy run products (keep openmc.i + XMLs tracked)
+run/statepoint*.h5
+run/summary.h5
+run/tallies.out
+run/openmc_out.e
+run/meshes/*.e

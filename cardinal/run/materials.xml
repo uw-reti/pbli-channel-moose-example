@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <materials>
-  <material id="1" name="air">
+  <material id="1" name="Air">
     <density value="0.001205" units="g/cm3"/>
     <nuclide name="C12" ao="0.000148583129"/>
     <nuclide name="C13" ao="1.60703476e-06"/>
@@ -13,7 +13,7 @@
     <nuclide name="Ar38" ao="2.93813883e-06"/>
     <nuclide name="Ar40" ao="0.0046526059"/>
   </material>
-  <material id="2" name="Eurofer97">
+  <material id="2" name="RAFM steel">
     <density value="7.75" units="g/cm3"/>
     <nuclide name="C12" wo="0.0011545"/>
     <nuclide name="C13" wo="1.3531e-05"/>
@@ -32,7 +32,7 @@
     <nuclide name="W184" wo="0.003581"/>
     <nuclide name="W186" wo="0.0033589"/>
   </material>
-  <material id="3" name="lead_83_lithium_17">
+  <material id="3" name="PbLi coolant">
     <density value="9965" units="kg/m3"/>
     <nuclide name="Li6" ao="1.1775000000000002"/>
     <nuclide name="Li7" ao="14.522500000000003"/>

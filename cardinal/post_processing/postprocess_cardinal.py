@@ -33,7 +33,7 @@ def read_block_field(dataset, coordinates, block_name, field_name):
     values = dataset[f"vals_elem_var{field_index}eb{block_index}"][-1]
     if np.ma.getmaskarray(values).any() or not np.isfinite(values).all():
         raise ValueError(f"Missing or invalid values for {field_name} on {block_name}")
-    return coordinates[connectivity], np.asarray(values) / CM3_PER_M3
+    return coordinates[connectivity], np.asarray(values)
 
 
 def plot_heating(dataset, coordinates):
@@ -47,7 +47,7 @@ def plot_heating(dataset, coordinates):
         upper = cells[:, :, 1].max(axis=1)
         order = np.argsort(lower)
         edges = np.r_[lower[order], upper[order[-1]]]
-        ax.stairs(heating[order], edges, baseline=None, label=side.title())
+        ax.stairs(heating[order] / CM3_PER_M3, edges, baseline=None, label=side.title())
     ax.set(title="Coolant heating", xlabel="y [cm]", ylabel="Heating [W/cm³]")
     ax.legend()
     save_plot(fig, "heating_in_flow_channels.png")
@@ -74,7 +74,7 @@ def plot_tritium(dataset, coordinates):
         cells, values = read_block_field(
             dataset, coordinates, f"{side}_tritium", f"H3_{side}"
         )
-        slices.append(tritium_slice(cells, values))
+        slices.append(tritium_slice(cells, values / CM3_PER_M3))
 
     # Use one normalization for both channel patches.
     norm = Normalize(vmin=0, vmax=max(values.max() for _, _, values in slices))

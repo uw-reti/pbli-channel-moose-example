@@ -10,11 +10,14 @@ Python environment with the OpenMC package for the XML export, and set
 `OPENMC_CROSS_SECTIONS` to the absolute path of your neutron data XML before
 running Cardinal.
 
-## 1. Generate the mesh
+## 1. Build the mesh
+
+Geometry, grid sizing, and HIT generation live in
+[../mesh_generation/](../mesh_generation/README.md). From `cardinal/`, write
+the Exodus meshes Cardinal needs:
 
 ```bash
-python ../mesh_generation/generate_geometry_mesh.py \
-  --output ../mesh_generation/generated_pipe_structure_mesh.i
+python ../mesh_generation/generate_geometry_mesh.py
 mkdir -p run/meshes
 (
   cd run/meshes
@@ -23,28 +26,40 @@ mkdir -p run/meshes
 )
 ```
 
-The Python script reads `../mesh_generation/pipe_geometry_info.json` and
-writes mesh bounds in meters. Cardinal builds the steel grid, removes the two channel volumes,
-and inserts separate coolant grids for heating and tritium. It writes two
-Exodus files in `run/meshes/`:
+That leaves `tally_domain_in.e` (structure + 1D + tritium) and
+`pipe_structure_mesh.e` (structure + 1D) in `run/meshes/`. Tallies in
+`openmc.i` are restricted by those block names.
 
-- `tally_domain_in.e` contains the steel heating block, two coarse coolant
-  heating blocks (25 axial elements each), and two fine tritium blocks
-  (750 left and 600 right). The coarse and fine grids overlap within each
-  channel. Each tally in `openmc.i` is restricted to its own block.
-- `pipe_structure_mesh.e` contains the steel and coarse coolant blocks.
+## 2. Build the OpenMC model (materials, geometry, source)
 
-## 2. Export the transport inputs
+Before Cardinal can run transport, OpenMC needs a CSG description of the
+problem. The script below builds that model and writes three XML files into
+`run/` — **materials**, **geometry**, and **settings**. Tallies are *not* in
+those XMLs; they are defined later in `run/openmc.i` on the mesh from Step 1.
 
 ```bash
 python openmc_model/pipe_model_no_tallies.py
 ```
 
-The exporter lives in `cardinal/openmc_model/` and writes `geometry.xml`,
-`materials.xml`, and `settings.xml` to `cardinal/run/`. The XMLs define the transport geometry,
-materials, and neutron source. The tallies are defined in `openmc.i`, and this case runs without
-weight windows. If you change physical dimensions, update the OpenMC geometry
-as well as the mesh JSON so the transport and tally regions stay aligned.
+What that model constructs:
+
+- **Materials** — air for the surrounding room, RAFM steel for the pipe body,
+  and PbLi (Li enriched to 7.5 at.% Li-6) for the two coolant channels.
+- **Geometry** — a vacuum-bounded air room containing a rectangular steel
+  pipe (`0–28` cm in x, `0–50` cm in y, `0–20` cm in z) with two PbLi
+  channels cut through it (left `4–14` cm, right `18–26` cm in x; both
+  `4–16` cm in z).
+- **Source / settings** — a fixed-source box just to the right of the pipe
+  (`x = 29–31` cm) that emits 14.1 MeV neutrons in the −x direction, with
+  photon transport enabled and a default temperature of 400 °C.
+
+If you change physical dimensions, update this OpenMC geometry and
+`mesh_generation/pipe_geometry_info.json` together so transport and tally
+regions stay aligned.
+
+Regenerate the figure below with `python openmc_model/plot_geometry.py`:
+
+![OpenMC transport geometry in the x–z and x–y planes](plots/openmc_geometry_xz_xy.png)
 
 ## 3. Check and run Cardinal
 
@@ -96,8 +111,16 @@ on the plots, so no grid counts or element ordering are hardcoded. It
 uses Cardinal's already normalized fields and converts them from per m³
 to per cm³ for display.
 
-## Thermal hydraulics
+## Using Cardinal output for thermal hydraulics
 
-The coolant flow, steel heat transfer, MHD model, and their results live in
-[../thermal_hydraulics/](../thermal_hydraulics/README.md). That model reads
-the completed Cardinal heating output from this directory.
+Nuclear heating from this run is the volumetric heat source for the THM
+model in [../thermal_hydraulics/](../thermal_hydraulics/README.md). In
+practice:
+
+- Steel heating on `pipe_structure` becomes the solid heat deposition.
+- Coolant heating on the 1D channel blocks (`left_channel` /
+  `right_channel`) becomes the fluid heat source along each flow path.
+
+Export or remap those fields from `openmc_out.e` / `openmc_out.csv` as
+described in the thermal-hydraulics README, then run the THM case with that
+heating as input.

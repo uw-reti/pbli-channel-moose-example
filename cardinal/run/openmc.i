@@ -17,7 +17,7 @@ source_strength = 4.426602e16  # n/s
   [temp]
     type = ConstantIC
     variable = temp
-    value = 600.0
+    value = 673.15 # K (400 °C)
   []
 []
 

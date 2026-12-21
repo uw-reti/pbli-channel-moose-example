@@ -12,8 +12,9 @@
       <parameters>14100000.0 1.0</parameters>
     </energy>
   </source>
+  <photon_transport>true</photon_transport>
   <seed>1</seed>
-  <temperature_default>600.0</temperature_default>
+  <temperature_default>673.15</temperature_default>
   <temperature_method>interpolation</temperature_method>
   <temperature_range>294.0 3000.0</temperature_range>
 </settings>
